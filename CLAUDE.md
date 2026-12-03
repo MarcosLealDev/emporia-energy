@@ -18,6 +18,5 @@ Collector (`emporia/collector.py`) pulls Emporia Vue data via PyEmVue into Postg
 
 ## Constraints
 - The PostgreSQL role has `CONNECTION LIMIT 5`, shared with other apps. Keep pools tiny: `COLLECTOR_DB_CONNECTIONS=2`, `WEB_DB_CONNECTIONS=1`.
-- Old `public.emporia_*` tables come from an earlier attempt and are not used. Don't drop them without asking the user.
 - Never commit `.env` or `data/keys.json`.
 - The usage tables store kWh per bucket. Conversion to kW: ×3600 for 1 s, ×60 for 1 min, ×1 for 1 h.
