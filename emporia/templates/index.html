@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1b1d">
+<title>Energy Monitor</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%2395c93d' d='M13 2 4 14h7l-1 8 9-12h-7z'/></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="title">
+    <h1>Energy Monitor</h1>
+    <span id="device" class="muted"></span>
+  </div>
+  <div class="actions">
+    <button id="unitBtn" class="chip" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+      <span id="unitLabel">Power (kW)</span>
+    </button>
+    <button id="themeBtn" class="icon-btn" title="Toggle theme" aria-label="Toggle theme">◐</button>
+  </div>
+</header>
+
+<main>
+  <section class="card chart-card">
+    <div class="period">
+      <button id="prev" class="icon-btn" aria-label="Previous period">‹</button>
+      <div class="period-text">
+        <div id="periodLabel">Live</div>
+        <div id="updated" class="muted small"></div>
+      </div>
+      <button id="next" class="icon-btn" aria-label="Next period">›</button>
+    </div>
+    <div class="chart-head">
+      <button id="channelChip" class="chip small-chip" title="Show total">Total Usage</button>
+      <div class="spacer"></div>
+      <label class="toggle"><input type="checkbox" id="stacked"> All circuits</label>
+      <a id="csv" class="chip small-chip" href="#" download>CSV</a>
+    </div>
+    <div class="chart-wrap"><canvas id="chart" aria-label="Usage chart" role="img"></canvas></div>
+  </section>
+
+  <section class="card table-card">
+    <div id="totalRow" class="row total" role="button" tabindex="0"></div>
+    <div id="rows"></div>
+    <div id="unmonitored" class="row unmonitored"></div>
+  </section>
+  <p id="error" class="error" hidden></p>
+</main>
+
+<nav class="rangebar" id="rangebar">
+  <button data-r="live" class="active">Live</button>
+  <button data-r="min">Min</button>
+  <button data-r="hr">Hr</button>
+  <button data-r="day">Day</button>
+  <button data-r="wk">Wk</button>
+  <button data-r="mo">Mo</button>
+  <button data-r="yr">Yr</button>
+</nav>
+
+<dialog id="unitSheet" class="sheet">
+  <form method="dialog">
+    <div class="sheet-head">
+      <h2>Units of measurement</h2>
+      <button value="cancel" class="icon-btn" aria-label="Close">✕</button>
+    </div>
+    <div id="unitOptions"></div>
+    <button value="apply" class="apply">Apply</button>
+  </form>
+</dialog>
+
+<script src="/static/chart.umd.min.js"></script>
+<script src="/static/chartjs-adapter-date-fns.bundle.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
