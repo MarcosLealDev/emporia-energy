@@ -78,7 +78,23 @@ def _meta() -> dict:
         "rate": rate,
         "devices": [dict(gid=d[0], name=d[1], model=d[2]) for d in devices],
         "channels": [dict(gid=c[0], num=c[1], name=c[2], mains=c[5], type=c[4]) for c in channels],
+        "oldest_1s": (lambda r: r[0][0].isoformat() if r and r[0][0] else None)(
+            q("SELECT min(ts) FROM emporia.usage_1s")),
     }
+
+
+LIVE_WINDOW = dt.timedelta(minutes=10)
+
+
+def live_window(offset: int, now: Optional[dt.datetime] = None) -> Tuple[dt.datetime, dt.datetime]:
+    """Live view: offset 0 = the rolling last 10 minutes; offset n = the n-th aligned
+    10-minute window before that (browsable back as far as 1-second data is kept)."""
+    now = now or dt.datetime.now(UTC)
+    if offset <= 0:
+        return now - LIVE_WINDOW, now
+    w = int(LIVE_WINDOW.total_seconds())
+    e = dt.datetime.fromtimestamp(int(now.timestamp()) // w * w, UTC) - (offset - 1) * LIVE_WINDOW
+    return e - LIVE_WINDOW, e
 
 
 def tz() -> ZoneInfo:
@@ -158,6 +174,24 @@ def energy(s: dt.datetime, e: dt.datetime) -> Dict[Key, float]:
     return out
 
 
+def window_avg(unit: str, s: dt.datetime, e: dt.datetime) -> Tuple[Dict[Key, float], Optional[dt.datetime], Dict[str, float]]:
+    """Average kW / volts / amps per channel over a past live window."""
+    extra: Dict[str, float] = {}
+    if unit in ("volts", "amps"):
+        rows = q(f"""SELECT device_gid, channel_num, avg({unit}), max(ts) FROM emporia.electric_live
+                     WHERE ts >= %s AND ts < %s GROUP BY 1, 2""", (s, e))
+        vals = {}
+        for gid, ch, v, _ in rows:
+            if ch.startswith("Mains_"):
+                extra[ch.replace("Mains_", "L")] = v
+            elif v is not None:
+                vals[(gid, ch)] = v
+        return vals, max((r[3] for r in rows), default=None), extra
+    rows = q("""SELECT device_gid, channel_num, avg(kwh), max(ts) FROM emporia.usage_1s
+                WHERE ts >= %s AND ts < %s GROUP BY 1, 2""", (s, e))
+    return {(r[0], r[1]): (r[2] or 0.0) * 3600.0 for r in rows}, max((r[3] for r in rows), default=None), extra
+
+
 def live_values(unit: str) -> Tuple[Dict[Key, float], Optional[dt.datetime], Dict[str, float]]:
     """Latest per-channel value: kW from usage_1s, or volts/amps from electric_live."""
     extra: Dict[str, float] = {}
@@ -185,8 +219,12 @@ def build_table(rng: str, unit: str, offset: int) -> dict:
     names = {(c["gid"], c["num"]): c for c in m["channels"]}
     if rng == "live":
         unit = unit if unit in ("kw", "amps", "volts") else "kw"
-        vals, latest, extra = live_values(unit)
-        s = e = latest
+        if offset > 0:
+            s, e = live_window(offset)
+            vals, latest, extra = window_avg(unit, s, e)
+        else:
+            vals, latest, extra = live_values(unit)
+            s = e = latest
     else:
         unit = unit if unit in ("kwh", "cost") else "kwh"
         s, e = period(rng, offset)
@@ -219,7 +257,9 @@ def build_table(rng: str, unit: str, offset: int) -> dict:
                 total=total, mains=[dict(gid=k[0], num=k[1]) for k in mains_keys],
                 extra=extra, rows=rows,
                 unmonitored=dict(value=unmonitored, pct=(unmonitored / total * 100) if total and unmonitored is not None else None),
-                rate=m["rate"], timezone=m["timezone"])
+                rate=m["rate"], timezone=m["timezone"],
+                has_older=(rng != "live" or (m["oldest_1s"] is not None and s is not None
+                           and live_window(offset + 1)[1] > dt.datetime.fromisoformat(m["oldest_1s"]))))
 
 
 # series config: range -> list of (table, bucket, table step seconds) in preference order
@@ -237,8 +277,7 @@ SERIES = {
 def series(rng: str, unit: str, offset: int, channels: List[Key]) -> dict:
     m = meta()
     if rng == "live":
-        e = dt.datetime.now(UTC)
-        s = e - dt.timedelta(minutes=10)
+        s, e = live_window(offset)
     else:
         s, e = period(rng, offset)
     if unit in ("volts", "amps") and rng in ("live", "min"):

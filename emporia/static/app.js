@@ -44,7 +44,11 @@ function fmt(d, opts) {
   return new Intl.DateTimeFormat(undefined, { timeZone: state.meta.timezone, ...opts }).format(d);
 }
 function periodLabel(t) {
-  if (state.range === "live") return "Live";
+  if (state.range === "live") {
+    if (state.offset === 0) return "Live";
+    const ls = new Date(t.start), le = new Date(t.end);
+    return `${fmt(ls, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} – ${fmt(le, { hour: "numeric", minute: "2-digit" })}`;
+  }
   const s = new Date(t.start), e = new Date(new Date(t.end).getTime() - 1);
   switch (state.range) {
     case "min": return fmt(s, { weekday: "short", hour: "numeric", minute: "2-digit" });
@@ -97,11 +101,13 @@ function renderTable(t) {
   } else um.hidden = true;
 
   $("periodLabel").textContent = periodLabel(t);
-  $("updated").textContent = t.updated
+  $("updated").textContent = state.range === "live" && state.offset > 0
+    ? "10-minute average"
+    : t.updated
     ? `updated ${fmt(new Date(t.updated), { hour: "numeric", minute: "2-digit", second: "2-digit" })}`
     : (state.range === "live" ? "waiting for data…" : "");
-  $("next").disabled = state.range === "live" || state.offset === 0;
-  $("prev").disabled = state.range === "live";
+  $("next").disabled = state.offset === 0;
+  $("prev").disabled = t.has_older === false;
 }
 
 // ------------------------------------------------------------------ chart
@@ -186,7 +192,7 @@ async function load() {
 
 function schedule() {
   clearInterval(state.timer);
-  const ms = state.range === "live" ? 2000 : (state.offset === 0 ? 60000 : 0);
+  const ms = state.offset !== 0 ? 0 : (state.range === "live" ? 2000 : 60000);
   if (ms) state.timer = setInterval(load, ms);
 }
 

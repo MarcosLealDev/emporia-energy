@@ -36,6 +36,7 @@ On first start the collector back-fills everything Emporia still has. The hour a
 `http://<nas>:8080`
 
 - **Range bar:** Live / Min / Hr / Day / Wk / Mo / Yr. Use ‹ › to step back through earlier periods.
+- **Live history:** in Live, ‹ steps back in 10-minute windows (second-by-second chart, table of average values) as far as 1-second data is kept: about a week from Emporia's backfill, then up to `RETENTION_1S_DAYS` as the collector keeps running.
 - **Units:**
   - Live: Power (kW), Amps or Volts.
   - Other ranges: Energy (kWh) or Cost (uses the rate set in the Emporia app, or `ELECTRICITY_RATE`).
