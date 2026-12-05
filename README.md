@@ -1,94 +1,127 @@
 # Emporia Energy → TimescaleDB + dashboard
 
-Collects all data from an Emporia Vue energy monitor (through the unofficial
-[PyEmVue](https://pypi.org/project/pyemvue/) cloud API; Emporia has no official or local API) into
-PostgreSQL/TimescaleDB, and serves a web dashboard modelled on the Emporia app.
+Self-hosted collector and web dashboard for the **Emporia Vue** energy monitor. It copies **all** of your
+Emporia data into your own PostgreSQL/TimescaleDB, down to 1-second resolution with per-circuit volts and amps,
+and serves a fast dashboard modelled on the Emporia app. It runs with Docker Compose on a NAS, home server
+or Raspberry Pi (images for `amd64` and `arm64`).
 
-## What gets collected
+Emporia has no official or local API. This project uses the community library
+[PyEmVue](https://github.com/magico13/PyEmVue), which talks to the same cloud API as the Emporia app.
 
-Measured against the live Emporia API (Dec 2026):
+> Not affiliated with or endorsed by Emporia Energy. The cloud API is unofficial and may change.
 
-| Scale | Emporia keeps | Max per request | How we collect | Table |
-|---|---|---|---|---|
-| live (1 s) | – | – | v1 "now" reading, all circuits in one call, every `LIVE_POLL_SECONDS` (2 s) | `usage_1s` |
-| 1 second | ~7 days | 1 hour | per-circuit back-fill every 5 min (overwrites the live samples with exact values) | `usage_1s` |
-| 1 minute | ~7 days | 12 hours | per-circuit, every 5 min | `usage_1min` |
-| 1 hour | since install | 30 days | per-circuit, hourly | `usage_1h` |
-| 1 day | since install | 365 days | per-circuit, hourly | `usage_1d` |
-| volts / amps | – | – | every `ELECTRIC_POLL_SECONDS` (10 s), per circuit and per phase (L1/L2) | `electric_live` |
+## Features
 
-The live reading lags real time by about 2 s, and Emporia updates it every 1–3 s. Polling faster than 1–2 s gains nothing.
+- **Everything Emporia has:** on first start it back-fills hourly and daily history since your install,
+  plus the last ~7 days of 1-minute and 1-second data. Then it keeps everything up to date, catching up after any downtime.
+- **Live data every 2 seconds** for all circuits in a single API call, with volts and amps per circuit and per phase (L1/L2).
+- **Your data, your database:** plain SQL tables in TimescaleDB, with compression, retention and a continuous aggregate.
+  Query it from Grafana, Home Assistant, notebooks, or anything else.
+- **Dashboard** in the style of the Emporia app:
+  - Live / Min / Hr / Day / Wk / Mo / Yr ranges, with ‹ › to go back in time.
+  - Live view browsable back through all stored 1-second data, in 10-minute windows.
+  - Power, amps, volts, energy (kWh) or cost.
+  - Circuits sorted by usage with % of total, plus "Unmonitored" (mains minus circuits).
+  - Per-circuit and stacked charts, CSV export, dark and light themes, optional login.
 
-All tables are in the `emporia` schema (`devices`, `channels`, `state`, plus the hypertables above).
-TimescaleDB features used:
-- hypertables
-- compression with `segmentby device_gid, channel_num`, applied to data older than 8 days (2 days for `electric_live`)
-- retention for 1-second and volts/amps data (`RETENTION_1S_DAYS`, default 90)
-- the continuous aggregate `usage_15min` (real-time) built on `usage_1min`
-- `time_bucket` with time zones for the charts
+## Quick start (all-in-one, with its own database)
 
-Storage: 1-second data for 17 circuits is about 1.5 M rows a day before compression.
-
-On first start the collector back-fills everything Emporia still has. The hour and day history takes about 3 minutes, and the 7 days of 1-second history takes about 20 minutes. After that it only fills gaps. If it was down for a few days, it catches up on 1-second data as far as Emporia's 7-day limit allows.
-
-## Dashboard
-
-`http://<nas>:8080`
-
-- **Range bar:** Live / Min / Hr / Day / Wk / Mo / Yr. Use ‹ › to step back through earlier periods.
-- **Live history:** in Live, ‹ steps back in 10-minute windows (second-by-second chart, table of average values) as far as 1-second data is kept: about a week from Emporia's backfill, then up to `RETENTION_1S_DAYS` as the collector keeps running.
-- **Units:**
-  - Live: Power (kW), Amps or Volts.
-  - Other ranges: Energy (kWh) or Cost (uses the rate set in the Emporia app, or `ELECTRICITY_RATE`).
-- **Circuit table:** Total Usage, each circuit sorted with its % of the total, and Unmonitored (mains minus the sum of the circuits).
-- **Charts:** click a circuit to chart it. Tick **All circuits** for a stacked chart.
-- **CSV:** exports the current period for every circuit.
-- **Theme:** dark or light.
-- **`/healthz`:** returns 503 if no live sample has arrived in the last 2 minutes.
-
-## Deploy on the NAS (Docker Compose)
-
-The image is published on Docker Hub as `marcoslealdev/emporia-energy` for `linux/amd64` and `linux/arm64`. Each push is tagged `latest` and with the git commit.
-
-**Publish a new image** (on the Mac, in a normal Terminal window, after `docker login`):
 ```sh
-./scripts/push-image.sh
+git clone https://github.com/MarcosLealDev/emporia-energy.git
+cd emporia-energy
+cat > .env <<'EOF'
+EMPORIA_USERNAME=you@example.com
+EMPORIA_PASSWORD=your-emporia-app-password
+POSTGRES_PASSWORD=choose-a-database-password
+EOF
+docker compose -f docker-compose.standalone.yml up -d
 ```
 
-**On the NAS (Dockhand or any Compose UI):** create a stack from `docker-compose.yml` and set the settings as environment variables of the stack. No `.env` file is needed.
+Open `http://<host>:8080`. Live data appears within seconds. The full history back-fill runs in the background and takes under an hour.
+
+## Use your existing PostgreSQL/TimescaleDB
+
+`docker-compose.yml` runs only the collector and dashboard, and connects to a TimescaleDB you already run.
+The database needs the `timescaledb` extension available. The app creates its own `emporia` schema.
+
+Set these as environment variables (in a `.env` file, or in Portainer, Dockhand or another Compose UI):
 
 | Variable | Required | Default |
 |---|---|---|
 | `EMPORIA_USERNAME`, `EMPORIA_PASSWORD` | yes | |
 | `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | yes | |
-| `WEB_PORT` (host port for the dashboard; pick a free one) | yes | |
+| `WEB_PORT` (host port for the dashboard) | yes | |
 | `POSTGRES_PORT` | | 5432 |
-| `DB_NETWORK` (Docker network of the TimescaleDB container) | | `timescaledb_default` |
-| `WEB_DB_CONNECTIONS` / `COLLECTOR_DB_CONNECTIONS` | | 3 / 2 |
-| `DATA_PATH` (where the Emporia token is kept) | | named volume `emporia-data` |
-| `IMAGE` (pin a version, e.g. `marcoslealdev/emporia-energy:<commit>`) | | `marcoslealdev/emporia-energy:latest` |
+| `DB_NETWORK` (Docker network the containers join to reach the database) | | `timescaledb_default` |
+| `DATA_PATH` (where the Emporia login token is kept) | | named volume `emporia-data` |
+| `IMAGE` | | `marcoslealdev/emporia-energy:latest` |
 
-The optional settings in `.env.example` (`TZ`, `ELECTRICITY_RATE`, `WEB_USER`/`WEB_PASSWORD`, polling and retention) also work as variables. A missing required variable stops the deploy with a message such as `POSTGRES_HOST missing`. If you set `DATA_PATH` to a host folder, make it writable by uid 1000 (`chown 1000 <folder>`).
+The optional settings in [`.env.example`](.env.example) also work as variables: `TZ`, `ELECTRICITY_RATE`, `WEB_USER`/`WEB_PASSWORD`, polling, retention and pool sizes. A missing required variable stops the deploy with a message such as `POSTGRES_HOST missing`.
 
-The containers join the TimescaleDB container's Docker network (`DB_NETWORK`), so set `POSTGRES_HOST` to that container's name (e.g. `timescaledb`) and `POSTGRES_PORT=5432`. On a Synology NAS, containers usually can't reach the NAS's own LAN IP. To update, pull the new image and redeploy the stack. From a shell, the same works with `docker compose pull && docker compose up -d`, where Compose also reads a `.env` file next to the compose file if one exists.
+**Reaching the database.** If TimescaleDB runs in Docker on the same host, set `DB_NETWORK` to its network (`docker inspect <db-container>` shows it). Then use `POSTGRES_HOST=<db container name>` and `POSTGRES_PORT=5432`. Containers often can't reach the host's own LAN IP; this is common on Synology. If the database is on another machine, any existing network name works, for example create one with `docker network create timescaledb_default`.
 
-### PostgreSQL connection limit
+**Token folder.** If you set `DATA_PATH` to a host folder, make it writable by uid 1000 (`chown 1000 <folder>`), and keep it private: it holds your Emporia login token.
 
-If your database role has a low `CONNECTION LIMIT`, remember that other apps and TimescaleDB background workers count against it too. The defaults here need 3: `COLLECTOR_DB_CONNECTIONS=2` and `WEB_DB_CONNECTIONS=1`. To give the services more headroom, raise the limit as a superuser:
+**Connection limit.** The services use up to 5 connections (collector 2, dashboard 3). If your role has a low `CONNECTION LIMIT`, raise it as a superuser, for example `ALTER ROLE <role> CONNECTION LIMIT 20;`.
 
+To update: `docker compose pull && docker compose up -d`, or redeploy the stack.
+
+## What gets collected
+
+Measured against the Emporia API (Dec 2026):
+
+| Scale | Emporia keeps | Max per request | How it's collected | Table |
+|---|---|---|---|---|
+| live (1 s) | – | – | v1 "now" reading, all circuits in one call, every `LIVE_POLL_SECONDS` (2 s) | `usage_1s` |
+| 1 second | ~7 days | 1 hour | per-circuit back-fill every 5 min (replaces live samples with exact values) | `usage_1s` |
+| 1 minute | ~7 days | 12 hours | per-circuit, every 5 min | `usage_1min` |
+| 1 hour | since install | 30 days | per-circuit, hourly | `usage_1h` |
+| 1 day | since install | 365 days | per-circuit, hourly | `usage_1d` |
+| volts / amps | – | – | every `ELECTRIC_POLL_SECONDS` (10 s), per circuit and per phase | `electric_live` |
+
+The live reading lags real time by about 2 s, and Emporia updates it every 1–3 s, so polling faster gains nothing.
+
+**Database.** Everything is in the `emporia` schema: `devices`, `channels`, `state`, and the hypertables above. Usage is stored as kWh per bucket: multiply by 3600 (1 s) or 60 (1 min) for kW. TimescaleDB features used:
+- hypertables
+- compression (`segmentby device_gid, channel_num`) after 8 days
+- retention for 1-second and volts/amps data (`RETENTION_1S_DAYS`, default 90, 0 = forever)
+- a real-time continuous aggregate `usage_15min`
+- `time_bucket` with time zones
+
+1-second data for 17 circuits is about 1.5 M rows a day before compression.
+
+Example: daily kWh per circuit for the last 30 days.
 ```sql
-ALTER ROLE <your_role> CONNECTION LIMIT 20;
+SELECT time_bucket('1 day', u.ts, 'America/New_York') AS day, c.name, round(sum(u.kwh)::numeric, 2) AS kwh
+FROM emporia.usage_1h u JOIN emporia.channels c USING (device_gid, channel_num)
+WHERE u.ts > now() - interval '30 days'
+GROUP BY 1, 2 ORDER BY 1, 3 DESC;
 ```
 
-## Run locally (development)
+## Dashboard notes
+
+- **Units:** Live shows power (kW), amps or volts. Other ranges show energy (kWh) or cost, using the rate from your Emporia app or `ELECTRICITY_RATE`.
+- **Live history:** in Live, ‹ steps back in 10-minute windows, as far as 1-second data is kept.
+- **`/healthz`:** returns 503 if no live sample has arrived in 2 minutes. Use it for monitoring.
+
+## Development
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m emporia.collector            # or --once for a single pass
+cp .env.example .env    # fill in
+.venv/bin/python -m emporia.collector            # --once for a single pass, -v for debug logs
 .venv/bin/uvicorn emporia.web:app --port 8080
 ```
+
+Building and publishing a multi-arch image: `./scripts/push-image.sh` (set `REPO=<you>/emporia-energy` to push to your own Docker Hub).
+
+Contributions and issue reports are welcome, especially from owners of other Emporia devices (Vue 2, smart plugs, EV chargers, batteries), since this was developed against a single Vue 3.
 
 ## Caveats
 
 - PyEmVue is unofficial. Emporia can change or throttle its API at any time. Live polling backs off automatically, up to 2 minutes, after errors.
 - The legacy `getDeviceListUsages` endpoint returns empty data for "now". This project uses the v1 endpoint for live data and `getChartUsage` for history.
+
+## License
+
+[MIT](LICENSE)

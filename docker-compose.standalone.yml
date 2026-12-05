@@ -1,0 +1,72 @@
+# All-in-one: collector + dashboard + its own TimescaleDB.
+# Use this if you don't already run PostgreSQL/TimescaleDB. Set the variables (environment or .env):
+#   EMPORIA_USERNAME, EMPORIA_PASSWORD, POSTGRES_PASSWORD   (required)
+#   WEB_PORT (default 8080), TZ, ELECTRICITY_RATE, WEB_USER/WEB_PASSWORD ... (optional, see .env.example)
+# Start:  docker compose -f docker-compose.standalone.yml up -d
+
+x-environment: &environment
+  EMPORIA_USERNAME: ${EMPORIA_USERNAME:?EMPORIA_USERNAME missing}
+  EMPORIA_PASSWORD: ${EMPORIA_PASSWORD:?EMPORIA_PASSWORD missing}
+  POSTGRES_HOST: db
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: ${POSTGRES_DB:-emporia}
+  POSTGRES_USER: ${POSTGRES_USER:-emporia}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing}
+  TZ: ${TZ:-}
+  LIVE_POLL_SECONDS: ${LIVE_POLL_SECONDS:-2}
+  ELECTRIC_POLL_SECONDS: ${ELECTRIC_POLL_SECONDS:-10}
+  SECOND_HISTORY_ENABLED: ${SECOND_HISTORY_ENABLED:-true}
+  RETENTION_1S_DAYS: ${RETENTION_1S_DAYS:-90}
+  MAX_HISTORY_DAYS: ${MAX_HISTORY_DAYS:-730}
+  REQUEST_DELAY_SECONDS: ${REQUEST_DELAY_SECONDS:-0.2}
+  ELECTRICITY_RATE: ${ELECTRICITY_RATE:-}
+  WEEK_START: ${WEEK_START:-6}
+  WEB_USER: ${WEB_USER:-}
+  WEB_PASSWORD: ${WEB_PASSWORD:-}
+  COLLECTOR_DB_CONNECTIONS: ${COLLECTOR_DB_CONNECTIONS:-2}
+  WEB_DB_CONNECTIONS: ${WEB_DB_CONNECTIONS:-3}
+
+services:
+  db:
+    image: timescale/timescaledb:latest-pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-emporia}
+      POSTGRES_USER: ${POSTGRES_USER:-emporia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing}
+    volumes:
+      - ${DB_PATH:-emporia-db}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  collector:
+    image: ${IMAGE:-marcoslealdev/emporia-energy:latest}
+    command: ["python", "-m", "emporia.collector"]
+    environment: *environment
+    volumes:
+      - ${DATA_PATH:-emporia-data}:/data
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  web:
+    image: ${IMAGE:-marcoslealdev/emporia-energy:latest}
+    command: ["uvicorn", "emporia.web:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
+    environment: *environment
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  emporia-db:
+  emporia-data:
