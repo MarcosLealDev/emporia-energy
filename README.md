@@ -63,13 +63,14 @@ The image is published on Docker Hub as `marcoslealdev/emporia-energy` for `linu
 | `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | yes | |
 | `WEB_PORT` (host port for the dashboard; pick a free one) | yes | |
 | `POSTGRES_PORT` | | 5432 |
+| `DB_NETWORK` (Docker network of the TimescaleDB container) | | `timescaledb_default` |
 | `WEB_DB_CONNECTIONS` / `COLLECTOR_DB_CONNECTIONS` | | 3 / 2 |
 | `DATA_PATH` (where the Emporia token is kept) | | named volume `emporia-data` |
 | `IMAGE` (pin a version, e.g. `marcoslealdev/emporia-energy:<commit>`) | | `marcoslealdev/emporia-energy:latest` |
 
 The optional settings in `.env.example` (`TZ`, `ELECTRICITY_RATE`, `WEB_USER`/`WEB_PASSWORD`, polling and retention) also work as variables. A missing required variable stops the deploy with a message such as `POSTGRES_HOST missing`. If you set `DATA_PATH` to a host folder, make it writable by uid 1000 (`chown 1000 <folder>`).
 
-Make sure the NAS can reach `POSTGRES_HOST:POSTGRES_PORT`. To update, pull the new image and redeploy the stack. From a shell, the same works with `docker compose pull && docker compose up -d`, where Compose also reads a `.env` file next to the compose file if one exists.
+The containers join the TimescaleDB container's Docker network (`DB_NETWORK`), so set `POSTGRES_HOST` to that container's name (e.g. `timescaledb`) and `POSTGRES_PORT=5432`. On a Synology NAS, containers usually can't reach the NAS's own LAN IP. To update, pull the new image and redeploy the stack. From a shell, the same works with `docker compose pull && docker compose up -d`, where Compose also reads a `.env` file next to the compose file if one exists.
 
 ### PostgreSQL connection limit
 

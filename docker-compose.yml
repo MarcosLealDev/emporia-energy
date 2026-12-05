@@ -36,6 +36,7 @@ services:
       # Emporia login token (keys.json). Default: a named volume. A host folder (DATA_PATH=/volume1/...)
       # must be writable by uid 1000: chown 1000 <folder>
       - ${DATA_PATH:-emporia-data}:/data
+    networks: [default, db]
     restart: unless-stopped
 
   web:
@@ -46,6 +47,7 @@ services:
     environment: *environment
     ports:
       - "${WEB_PORT:?WEB_PORT missing (host port for the dashboard)}:8080"
+    networks: [default, db]
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
@@ -55,3 +57,11 @@ services:
 
 volumes:
   emporia-data:
+
+# The database container's Docker network. On a Synology NAS, containers usually can't reach the
+# NAS's own LAN IP, so join the TimescaleDB network and use POSTGRES_HOST=<db container name>,
+# POSTGRES_PORT=5432 (the port inside that network, not the published one).
+networks:
+  db:
+    name: ${DB_NETWORK:-timescaledb_default}
+    external: true
