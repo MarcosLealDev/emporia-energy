@@ -1,7 +1,7 @@
 services:
   collector:
     build: .
-    image: emporia-energy:latest
+    image: ${IMAGE:-marcoslealdev/emporia-energy:latest}
     command: ["python", "-m", "emporia.collector"]
     env_file: .env
     volumes:
@@ -9,7 +9,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: emporia-energy:latest
+    image: ${IMAGE:-marcoslealdev/emporia-energy:latest}
     depends_on: [collector]
     command: ["uvicorn", "emporia.web:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
     env_file: .env

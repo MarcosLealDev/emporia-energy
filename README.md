@@ -48,13 +48,20 @@ On first start the collector back-fills everything Emporia still has. The hour a
 
 ## Deploy on the NAS (Docker Compose)
 
-1. Copy this folder to the NAS, including `.env` (see `.env.example` for every option).
-2. Make sure the NAS can reach `POSTGRES_HOST:POSTGRES_PORT`.
-3. Run:
-   ```sh
-   docker compose up -d --build
-   docker compose logs -f collector
-   ```
+The image is published on Docker Hub as `marcoslealdev/emporia-energy` for `linux/amd64` and `linux/arm64`. Each push is tagged `latest` and with the git commit.
+
+**Publish a new image** (on the Mac, in a normal Terminal window, after `docker login`):
+```sh
+./scripts/push-image.sh
+```
+
+**On the NAS** you only need `docker-compose.yml` and `.env` (see `.env.example` for every option). Make sure the NAS can reach `POSTGRES_HOST:POSTGRES_PORT`, then run:
+```sh
+docker compose pull
+docker compose up -d
+docker compose logs -f collector
+```
+To update later, run `docker compose pull && docker compose up -d` again. To build on the NAS from source instead, copy the whole folder and run `docker compose up -d --build`. To pin a version, set `IMAGE=marcoslealdev/emporia-energy:<commit>` in `.env`.
 
 `./data` holds the Emporia token file (`keys.json`). Keep it private.
 
