@@ -60,7 +60,7 @@ On first start the collector back-fills everything Emporia still has. The hour a
 
 ### PostgreSQL connection limit
 
-The database role currently has `CONNECTION LIMIT 5`, and other apps use some of those connections. The defaults here need 3: `COLLECTOR_DB_CONNECTIONS=2` and `WEB_DB_CONNECTIONS=1`. To give the services more headroom, raise the limit as a superuser:
+If your database role has a low `CONNECTION LIMIT`, remember that other apps and TimescaleDB background workers count against it too. The defaults here need 3: `COLLECTOR_DB_CONNECTIONS=2` and `WEB_DB_CONNECTIONS=1`. To give the services more headroom, raise the limit as a superuser:
 
 ```sql
 ALTER ROLE <your_role> CONNECTION LIMIT 20;
