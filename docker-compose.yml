@@ -1,23 +1,57 @@
+# All settings come from environment variables (e.g. set in Dockhand); no .env file is needed.
+# Required ones stop the deploy with a message if missing; optional ones use the defaults shown.
+
+x-environment: &environment
+  # Emporia cloud login (your Emporia app account)
+  EMPORIA_USERNAME: ${EMPORIA_USERNAME:?EMPORIA_USERNAME missing}
+  EMPORIA_PASSWORD: ${EMPORIA_PASSWORD:?EMPORIA_PASSWORD missing}
+  # PostgreSQL + TimescaleDB
+  POSTGRES_HOST: ${POSTGRES_HOST:?POSTGRES_HOST missing}
+  POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+  POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB missing}
+  POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER missing}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing}
+  # Optional (empty = use the default)
+  TZ: ${TZ:-}                                          # default: the Emporia device's time zone
+  LIVE_POLL_SECONDS: ${LIVE_POLL_SECONDS:-2}
+  ELECTRIC_POLL_SECONDS: ${ELECTRIC_POLL_SECONDS:-10}
+  SECOND_HISTORY_ENABLED: ${SECOND_HISTORY_ENABLED:-true}
+  RETENTION_1S_DAYS: ${RETENTION_1S_DAYS:-90}          # 0 = keep forever
+  MAX_HISTORY_DAYS: ${MAX_HISTORY_DAYS:-730}
+  REQUEST_DELAY_SECONDS: ${REQUEST_DELAY_SECONDS:-0.2}
+  ELECTRICITY_RATE: ${ELECTRICITY_RATE:-}              # $/kWh; default: the rate set in the Emporia app
+  WEEK_START: ${WEEK_START:-6}                         # 0 = Monday ... 6 = Sunday
+  WEB_USER: ${WEB_USER:-}                              # dashboard basic auth; empty = no login
+  WEB_PASSWORD: ${WEB_PASSWORD:-}
+  COLLECTOR_DB_CONNECTIONS: ${COLLECTOR_DB_CONNECTIONS:-2}
+  WEB_DB_CONNECTIONS: ${WEB_DB_CONNECTIONS:-3}
+
 services:
   collector:
-    build: .
     image: ${IMAGE:-marcoslealdev/emporia-energy:latest}
+    container_name: emporia-collector
     command: ["python", "-m", "emporia.collector"]
-    env_file: .env
+    environment: *environment
     volumes:
-      - ./data:/data
+      # Emporia login token (keys.json). Default: a named volume. A host folder (DATA_PATH=/volume1/...)
+      # must be writable by uid 1000: chown 1000 <folder>
+      - ${DATA_PATH:-emporia-data}:/data
     restart: unless-stopped
 
   web:
     image: ${IMAGE:-marcoslealdev/emporia-energy:latest}
+    container_name: emporia-web
     depends_on: [collector]
     command: ["uvicorn", "emporia.web:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
-    env_file: .env
+    environment: *environment
     ports:
-      - "${WEB_PORT:-8080}:8080"
+      - "${WEB_PORT:?WEB_PORT missing (host port for the dashboard)}:8080"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
       interval: 60s
       timeout: 5s
       retries: 3
+
+volumes:
+  emporia-data:

@@ -55,15 +55,21 @@ The image is published on Docker Hub as `marcoslealdev/emporia-energy` for `linu
 ./scripts/push-image.sh
 ```
 
-**On the NAS** you only need `docker-compose.yml` and `.env` (see `.env.example` for every option). Make sure the NAS can reach `POSTGRES_HOST:POSTGRES_PORT`, then run:
-```sh
-docker compose pull
-docker compose up -d
-docker compose logs -f collector
-```
-To update later, run `docker compose pull && docker compose up -d` again. To build on the NAS from source instead, copy the whole folder and run `docker compose up -d --build`. To pin a version, set `IMAGE=marcoslealdev/emporia-energy:<commit>` in `.env`.
+**On the NAS (Dockhand or any Compose UI):** create a stack from `docker-compose.yml` and set the settings as environment variables of the stack. No `.env` file is needed.
 
-`./data` holds the Emporia token file (`keys.json`). Keep it private.
+| Variable | Required | Default |
+|---|---|---|
+| `EMPORIA_USERNAME`, `EMPORIA_PASSWORD` | yes | |
+| `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | yes | |
+| `WEB_PORT` (host port for the dashboard; pick a free one) | yes | |
+| `POSTGRES_PORT` | | 5432 |
+| `WEB_DB_CONNECTIONS` / `COLLECTOR_DB_CONNECTIONS` | | 3 / 2 |
+| `DATA_PATH` (where the Emporia token is kept) | | named volume `emporia-data` |
+| `IMAGE` (pin a version, e.g. `marcoslealdev/emporia-energy:<commit>`) | | `marcoslealdev/emporia-energy:latest` |
+
+The optional settings in `.env.example` (`TZ`, `ELECTRICITY_RATE`, `WEB_USER`/`WEB_PASSWORD`, polling and retention) also work as variables. A missing required variable stops the deploy with a message such as `POSTGRES_HOST missing`. If you set `DATA_PATH` to a host folder, make it writable by uid 1000 (`chown 1000 <folder>`).
+
+Make sure the NAS can reach `POSTGRES_HOST:POSTGRES_PORT`. To update, pull the new image and redeploy the stack. From a shell, the same works with `docker compose pull && docker compose up -d`, where Compose also reads a `.env` file next to the compose file if one exists.
 
 ### PostgreSQL connection limit
 
