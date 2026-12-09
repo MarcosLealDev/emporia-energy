@@ -113,7 +113,7 @@ cp .env.example .env    # fill in
 .venv/bin/uvicorn emporia.web:app --port 8080
 ```
 
-Building and publishing a multi-arch image: `./scripts/push-image.sh` (set `REPO=<you>/emporia-energy` to push to your own Docker Hub).
+Building and publishing a multi-arch image: `./scripts/push-image.sh` (set `REPO=<you>/emporia-energy` to push to your own Docker Hub). It tags `latest` and the commit, and on a release tag `vX.Y.Z` also `X.Y.Z` and `X.Y`, so you can pin a version with `IMAGE=marcoslealdev/emporia-energy:0.1`.
 
 Contributions and issue reports are welcome, especially from owners of other Emporia devices (Vue 2, smart plugs, EV chargers, batteries), since this was developed against a single Vue 3.
 
