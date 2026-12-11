@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 # table -> (chunk interval, compress after) ; retention handled separately
 USAGE_TABLES = {
-    "usage_1s": ("1 day", "8 days"),
+    "usage_1s": ("1 day", "1 day"),
     "usage_1min": ("7 days", "8 days"),
     "usage_1h": ("30 days", "45 days"),
     "usage_1d": ("365 days", None),
@@ -110,13 +110,19 @@ def migrate(pool: ConnectionPool, cfg: Settings) -> None:
         compressed = {r[0] for r in c.execute(
             "SELECT DISTINCT hypertable_name FROM timescaledb_information.compression_settings "
             "WHERE hypertable_schema='emporia'").fetchall()}
-        for t, (_, after) in list(USAGE_TABLES.items()) + [("electric_live", ("", "2 days"))]:
+        for t, (_, after) in list(USAGE_TABLES.items()) + [("electric_live", ("", "1 day"))]:
             if after is None:
                 continue
             if t not in compressed:
                 c.execute(f"ALTER TABLE emporia.{t} SET (timescaledb.compress, "
                           "timescaledb.compress_segmentby = 'device_gid, channel_num', "
                           "timescaledb.compress_orderby = 'ts')")
+            # replace the policy when the interval changed (if_not_exists alone would keep the old one)
+            cur = c.execute("SELECT config->>'compress_after' FROM timescaledb_information.jobs "
+                            "WHERE proc_name='policy_compression' AND hypertable_schema='emporia' "
+                            "AND hypertable_name=%s", (t,)).fetchone()
+            if cur and cur[0] != after:
+                c.execute(f"SELECT remove_compression_policy('emporia.{t}', if_exists => TRUE)")
             c.execute(f"SELECT add_compression_policy('emporia.{t}', INTERVAL '{after}', if_not_exists => TRUE)")
 
         # retention for the high-volume tables (0 = keep forever)

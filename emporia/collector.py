@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import logging
+import logging.handlers
 import os
 import signal
 import sys
@@ -70,13 +71,13 @@ class Collector:
                  dt.timedelta(days=3), hist, dt.timedelta(minutes=5)),
             Tier("1H", "usage_1h", dt.timedelta(hours=1), dt.timedelta(days=30), 3600,
                  dt.timedelta(days=2), hist, dt.timedelta(minutes=5)),
-            Tier("1MIN", "usage_1min", dt.timedelta(minutes=1), dt.timedelta(hours=12), 300,
+            Tier("1MIN", "usage_1min", dt.timedelta(minutes=1), dt.timedelta(hours=12), 1800,
                  dt.timedelta(minutes=20), dt.timedelta(days=7), dt.timedelta(seconds=30)),
         ]
         if cfg.second_history_enabled:
             self.tiers.append(
-                Tier("1S", "usage_1s", dt.timedelta(seconds=1), dt.timedelta(hours=1), 300,
-                     dt.timedelta(minutes=10), dt.timedelta(days=7), dt.timedelta(seconds=30)))
+                Tier("1S", "usage_1s", dt.timedelta(seconds=1), dt.timedelta(hours=1), 900,
+                     dt.timedelta(minutes=5), dt.timedelta(days=7), dt.timedelta(seconds=30)))
 
     # ------------------------------------------------------------------ API
     def login(self) -> None:
@@ -295,15 +296,34 @@ class Collector:
             t.join(timeout=10)
 
 
+def setup_logging(cfg: config.Settings, verbose: bool) -> None:
+    """Log to stdout (docker logs) and, unless LOG_FILE=off, to a rotating file in the data folder
+    so the history survives container re-creation: <DATA_DIR>/logs/collector.log, 5 x 5 MB."""
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(threadName)s %(name)s: %(message)s")
+    handlers: List[logging.Handler] = [logging.StreamHandler()]
+    path = os.environ.get("LOG_FILE", "").strip() or os.path.join(cfg.data_dir, "logs", "collector.log")
+    file_error = None
+    if path.lower() not in ("off", "none", "false", "0"):
+        try:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            handlers.append(logging.handlers.RotatingFileHandler(path, maxBytes=5_000_000, backupCount=4))
+        except OSError as e:
+            file_error = e
+    for h in handlers:
+        h.setFormatter(fmt)
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, handlers=handlers)
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
+    if file_error:
+        log.warning("not writing a log file (%s); logging to stdout only", file_error)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Collect Emporia Vue data into TimescaleDB")
     p.add_argument("--once", action="store_true", help="one live poll + one pass of every history tier, then exit")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(threadName)s %(name)s: %(message)s")
-    logging.getLogger("urllib3").setLevel(logging.WARNING)
     cfg = config.load()
+    setup_logging(cfg, args.verbose)
     if not cfg.emporia_username or not cfg.emporia_password:
         log.error("EMPORIA_USERNAME / EMPORIA_PASSWORD are not set")
         return 2

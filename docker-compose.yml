@@ -25,6 +25,7 @@ x-environment: &environment
   WEB_PASSWORD: ${WEB_PASSWORD:-}
   COLLECTOR_DB_CONNECTIONS: ${COLLECTOR_DB_CONNECTIONS:-2}
   WEB_DB_CONNECTIONS: ${WEB_DB_CONNECTIONS:-3}
+  LOG_FILE: ${LOG_FILE:-}                             # default /data/logs/collector.log; off = stdout only
 
 services:
   collector:

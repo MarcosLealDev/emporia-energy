@@ -53,14 +53,14 @@ Set these as environment variables (in a `.env` file, or in Portainer, Dockhand 
 | `WEB_PORT` (host port for the dashboard) | yes | |
 | `POSTGRES_PORT` | | 5432 |
 | `DB_NETWORK` (Docker network the containers join to reach the database) | | `timescaledb_default` |
-| `DATA_PATH` (where the Emporia login token is kept) | | named volume `emporia-data` |
+| `DATA_PATH` (Emporia login token and the collector's log files) | | named volume `emporia-data` |
 | `IMAGE` | | `marcoslealdev/emporia-energy:latest` |
 
 The optional settings in [`.env.example`](.env.example) also work as variables: `TZ`, `ELECTRICITY_RATE`, `WEB_USER`/`WEB_PASSWORD`, polling, retention and pool sizes. A missing required variable stops the deploy with a message such as `POSTGRES_HOST missing`.
 
 **Reaching the database.** If TimescaleDB runs in Docker on the same host, set `DB_NETWORK` to its network (`docker inspect <db-container>` shows it). Then use `POSTGRES_HOST=<db container name>` and `POSTGRES_PORT=5432`. Containers often can't reach the host's own LAN IP; this is common on Synology. If the database is on another machine, any existing network name works, for example create one with `docker network create timescaledb_default`.
 
-**Token folder.** If you set `DATA_PATH` to a host folder, make it writable by uid 1000 (`chown 1000 <folder>`), and keep it private: it holds your Emporia login token.
+**Data folder.** If you set `DATA_PATH` to a host folder, make it writable by uid 1000 (`chown 1000 <folder>`), and keep it private: it holds your Emporia login token. The collector also writes `logs/collector.log` there (rotated, 25 MB at most), so its history survives redeploys. Set `LOG_FILE=off` to disable it.
 
 **Connection limit.** The services use up to 5 connections (collector 2, dashboard 3). If your role has a low `CONNECTION LIMIT`, raise it as a superuser, for example `ALTER ROLE <role> CONNECTION LIMIT 20;`.
 
@@ -73,8 +73,8 @@ Measured against the Emporia API (Dec 2026):
 | Scale | Emporia keeps | Max per request | How it's collected | Table |
 |---|---|---|---|---|
 | live (1 s) | – | – | v1 "now" reading, all circuits in one call, every `LIVE_POLL_SECONDS` (2 s) | `usage_1s` |
-| 1 second | ~7 days | 1 hour | per-circuit back-fill every 5 min (replaces live samples with exact values) | `usage_1s` |
-| 1 minute | ~7 days | 12 hours | per-circuit, every 5 min | `usage_1min` |
+| 1 second | ~7 days | 1 hour | per-circuit back-fill every 15 min (replaces live samples with exact values) | `usage_1s` |
+| 1 minute | ~7 days | 12 hours | per-circuit, every 30 min | `usage_1min` |
 | 1 hour | since install | 30 days | per-circuit, hourly | `usage_1h` |
 | 1 day | since install | 365 days | per-circuit, hourly | `usage_1d` |
 | volts / amps | – | – | every `ELECTRIC_POLL_SECONDS` (10 s), per circuit and per phase | `electric_live` |
@@ -83,12 +83,12 @@ The live reading lags real time by about 2 s, and Emporia updates it every 1–3
 
 **Database.** Everything is in the `emporia` schema: `devices`, `channels`, `state`, and the hypertables above. Usage is stored as kWh per bucket: multiply by 3600 (1 s) or 60 (1 min) for kW. TimescaleDB features used:
 - hypertables
-- compression (`segmentby device_gid, channel_num`) after 8 days
+- compression (`segmentby device_gid, channel_num`): 1-second and volts/amps data after 1 day, 1-minute after 8 days, hourly after 45 days
 - retention for 1-second and volts/amps data (`RETENTION_1S_DAYS`, default 90, 0 = forever)
 - a real-time continuous aggregate `usage_15min`
 - `time_bucket` with time zones
 
-1-second data for 17 circuits is about 1.5 M rows a day before compression.
+1-second data for 17 circuits is about 1.5 M rows a day: about 265 MB until it is compressed, then under 1 MB. Expect roughly 1 GB a year in total with everything kept forever.
 
 Example: daily kWh per circuit for the last 30 days.
 ```sql
