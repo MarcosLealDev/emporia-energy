@@ -88,7 +88,8 @@ function renderTable(t) {
     const zero = Math.abs(r.value) < 0.0005 ? " zero" : "";
     const sel = state.channel === key && !state.stacked ? " selected" : "";
     const pct = showPct && r.pct != null ? `${Math.round(r.pct)}%` : "";
-    return `<div class="row${zero}${sel}" data-key="${key}" role="button" tabindex="0">` +
+    const share = showPct && r.pct != null ? ` style="--p:${Math.max(0, Math.min(100, r.pct)).toFixed(1)}"` : "";
+    return `<div class="row${zero}${sel}" data-key="${key}" role="button" tabindex="0"${share}>` +
       rowHTML(iconFor(r.name), esc(r.name), u.fmt(r.value), pct) + `</div>`;
   }).join("");
   $("rows").querySelectorAll(".row").forEach(el => el.onclick = () => selectChannel(el.dataset.key));
@@ -96,6 +97,7 @@ function renderTable(t) {
   const um = $("unmonitored");
   if (t.unmonitored && t.unmonitored.value != null && t.unit !== "volts") {
     um.hidden = false;
+    um.style.setProperty("--p", t.unmonitored.pct != null ? Math.max(0, Math.min(100, t.unmonitored.pct)).toFixed(1) : 0);
     um.innerHTML = rowHTML("⚡", "Unmonitored", u.fmt(t.unmonitored.value),
       t.unmonitored.pct != null ? `${Math.round(t.unmonitored.pct)}%` : "");
   } else um.hidden = true;

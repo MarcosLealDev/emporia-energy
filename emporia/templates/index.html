@@ -14,6 +14,15 @@
     <h1>Energy Monitor</h1>
     <span id="device" class="muted"></span>
   </div>
+  <nav class="rangebar" id="rangebar" aria-label="Time range">
+    <button data-r="live" class="active">Live</button>
+    <button data-r="min">Min</button>
+    <button data-r="hr">Hr</button>
+    <button data-r="day">Day</button>
+    <button data-r="wk">Wk</button>
+    <button data-r="mo">Mo</button>
+    <button data-r="yr">Yr</button>
+  </nav>
   <div class="actions">
     <button id="unitBtn" class="chip" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
@@ -49,17 +58,6 @@
   </section>
   <p id="error" class="error" hidden></p>
 </main>
-
-<nav class="rangebar" id="rangebar">
-  <button data-r="live" class="active">Live</button>
-  <button data-r="min">Min</button>
-  <button data-r="hr">Hr</button>
-  <button data-r="day">Day</button>
-  <button data-r="wk">Wk</button>
-  <button data-r="mo">Mo</button>
-  <button data-r="yr">Yr</button>
-</nav>
-
 <dialog id="unitSheet" class="sheet">
   <form method="dialog">
     <div class="sheet-head">
