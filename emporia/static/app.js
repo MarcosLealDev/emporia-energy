@@ -20,8 +20,8 @@ const ICONS = [
 const iconFor = name => (ICONS.find(([re]) => re.test(name || "")) || [, "🔌"])[1];
 
 const state = {
-  range: "live", offset: 0, unit: "kw", channel: "total", stacked: false,
-  meta: null, chart: null, timer: null, busy: false,
+  range: "live", offset: 0, unit: "kw", selected: ["total"], combine: true, stacked: false,
+  meta: null, chart: null, timer: null, busy: false, pending: false,
 };
 const lastUnit = { live: "kw", other: "kwh" };
 const $ = id => document.getElementById(id);
@@ -37,6 +37,15 @@ function channelName(key) {
   const [gid, num] = key.split(":");
   const c = state.meta.channels.find(c => String(c.gid) === gid && c.num === num);
   return c ? (c.mains ? "Total Usage" : c.name) : key;
+}
+
+const isTotal = () => state.selected.length === 1 && state.selected[0] === "total";
+// Several circuits are shown as one summed series unless "Combine" is off. Volts never add up.
+const combined = () => !state.stacked && state.selected.length > 1 && state.unit !== "volts" && state.combine;
+function selectionLabel() {
+  if (state.stacked) return "All circuits";
+  const names = state.selected.map(channelName);
+  return names.length > 3 ? `${names.length} circuits` : names.join(" + ");
 }
 
 // ---------------------------------------------------------- period labels
@@ -80,19 +89,19 @@ function renderTable(t) {
     if (t.unit === "volts") totalVal = u.fmt(lines.reduce((a, [, v]) => a + v, 0) / lines.length);
   }
   total.innerHTML = rowHTML("🏠", "Total Usage", totalVal, showPct && t.total != null ? "100%" : "", sub);
-  total.classList.toggle("selected", state.channel === "total" && !state.stacked);
-  total.onclick = () => selectChannel("total");
+  total.classList.toggle("selected", isTotal() && !state.stacked);
+  total.onclick = () => toggleChannel("total");
 
   $("rows").innerHTML = t.rows.map(r => {
     const key = `${r.gid}:${r.num}`;
     const zero = Math.abs(r.value) < 0.0005 ? " zero" : "";
-    const sel = state.channel === key && !state.stacked ? " selected" : "";
+    const sel = state.selected.includes(key) && !state.stacked ? " selected" : "";
     const pct = showPct && r.pct != null ? `${Math.round(r.pct)}%` : "";
     const share = showPct && r.pct != null ? ` style="--p:${Math.max(0, Math.min(100, r.pct)).toFixed(1)}"` : "";
     return `<div class="row${zero}${sel}" data-key="${key}" role="button" tabindex="0"${share}>` +
       rowHTML(iconFor(r.name), esc(r.name), u.fmt(r.value), pct) + `</div>`;
   }).join("");
-  $("rows").querySelectorAll(".row").forEach(el => el.onclick = () => selectChannel(el.dataset.key));
+  $("rows").querySelectorAll(".row").forEach(el => el.onclick = () => toggleChannel(el.dataset.key));
 
   const um = $("unmonitored");
   if (t.unmonitored && t.unmonitored.value != null && t.unit !== "volts") {
@@ -120,19 +129,33 @@ function chartUnitLabel(unit) {
   return { kw: "kW", kwh: "kWh", cost: "$", amps: "A", volts: "V" }[unit];
 }
 
+// Sum several series point by point. Only timestamps present in every series are kept, so a
+// gap in one circuit never shows up as a dip (a missing point is not zero).
+function combineSeries(series, keys) {
+  const maps = keys.map(k => new Map(series[k]));
+  return series[keys[0]].filter(([t]) => maps.every(m => m.has(t)))
+    .map(([t]) => [t, maps.reduce((a, m) => a + m.get(t), 0)]);
+}
+
 function renderChart(s) {
   const line = LINE_RANGES.has(state.range);
   const keys = Object.keys(s.series);
   const unitFor = state.range === "live" || state.range === "min" ? state.unit
                 : state.unit; // kwh/cost per bucket
-  const datasets = keys.map((k, i) => {
-    const color = state.stacked ? PALETTE[i % PALETTE.length] : getComputedStyle(document.documentElement).getPropertyValue("--bar").trim();
+  const sum = combined() && keys.length > 1;
+  const entries = sum ? [[selectionLabel(), combineSeries(s.series, keys)]]
+    : keys.map(k => [k.includes("Mains_") ? k.split(":")[1].replace("Mains_", "L") : channelName(k), s.series[k]]);
+  const multi = entries.length > 1;
+  const stackedChart = state.stacked || (multi && !line);   // separate bars stack; separate lines overlay
+  const parts = sum ? keys.map(k => [channelName(k), new Map(s.series[k].map(([t, v]) => [new Date(t).getTime(), v]))]) : [];
+  const datasets = entries.map(([label, pts], i) => {
+    const color = multi ? PALETTE[i % PALETTE.length] : getComputedStyle(document.documentElement).getPropertyValue("--bar").trim();
     return {
-      label: k.includes("Mains_") ? k.split(":")[1].replace("Mains_", "L") : channelName(k),
-      data: s.series[k].map(([t, v]) => ({ x: new Date(t), y: v })),
-      borderColor: color, backgroundColor: line && !state.stacked ? color + "33" : color,
-      fill: line && !state.stacked, pointRadius: 0, borderWidth: line ? 2 : 0, tension: 0.2,
-      stack: state.stacked ? "s" : undefined,
+      label,
+      data: pts.map(([t, v]) => ({ x: new Date(t), y: v })),
+      borderColor: color, backgroundColor: line && !multi ? color + "33" : color,
+      fill: line && !multi, pointRadius: 0, borderWidth: line ? 2 : 0, tension: 0.2,
+      stack: stackedChart ? "s" : undefined,
       spanGaps: line ? 5000 : false,   // don't draw across missing data (ms)
       barPercentage: 0.9, categoryPercentage: 0.95,
     };
@@ -147,15 +170,17 @@ function renderChart(s) {
       responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
       interaction: { mode: "index", intersect: false },
       plugins: {
-        legend: { display: state.stacked || keys.length > 1, labels: { color: text, boxWidth: 10 } },
-        tooltip: { callbacks: { label: c => `${c.dataset.label}: ${UNITS[unitFor].fmt(c.parsed.y)} ${state.unit === "cost" ? "" : chartUnitLabel(unitFor)}` } },
+        legend: { display: multi, labels: { color: text, boxWidth: 10 } },
+        tooltip: { callbacks: {
+          afterBody: items => !items.length ? [] : parts.map(([n, m]) => `  ${n}: ${UNITS[unitFor].fmt(m.get(items[0].parsed.x) ?? 0)}`),
+          label: c => `${c.dataset.label}: ${UNITS[unitFor].fmt(c.parsed.y)} ${state.unit === "cost" ? "" : chartUnitLabel(unitFor)}` } },
       },
       scales: {
         x: { type: "time", time: { unit: timeUnit,
                displayFormats: { second: "h:mm:ss", minute: "h:mm", hour: "ha", day: "MMM d", month: "MMM" }, tooltipFormat: state.range === "yr" ? "MMM yyyy" : (["mo", "wk"].includes(state.range) ? "EEE, MMM d" : "MMM d, HH:mm:ss") },
-             stacked: state.stacked, ticks: { color: text, maxRotation: 0, autoSkip: true }, grid: { color: grid },
+             stacked: stackedChart, ticks: { color: text, maxRotation: 0, autoSkip: true }, grid: { color: grid },
              min: new Date(s.start), max: new Date(s.end) },
-        y: { stacked: state.stacked, beginAtZero: state.unit !== "volts", ticks: { color: text }, grid: { color: grid },
+        y: { stacked: stackedChart, beginAtZero: state.unit !== "volts", ticks: { color: text }, grid: { color: grid },
              title: { display: true, text: chartUnitLabel(unitFor), color: text } },
       },
     },
@@ -167,11 +192,11 @@ function renderChart(s) {
 // ------------------------------------------------------------------- load
 function chartChannels() {
   if (state.stacked) return "all";
-  return state.channel;
+  return state.selected.join(";");
 }
 
 async function load() {
-  if (state.busy) return;
+  if (state.busy) { state.pending = true; return; }   // a tap during a load must not be lost
   state.busy = true;
   try {
     const qs = `range=${state.range}&unit=${state.unit}&offset=${state.offset}`;
@@ -181,7 +206,8 @@ async function load() {
     ]);
     renderTable(t);
     renderChart(s);
-    $("channelChip").textContent = state.stacked ? "All circuits" : channelName(state.channel);
+    $("channelChip").textContent = selectionLabel();
+    $("combineWrap").hidden = state.stacked || state.selected.length < 2 || state.unit === "volts";
     $("csv").href = `/api/export.csv?range=${state.range}&unit=${state.unit === "kw" ? "kw" : state.unit}&offset=${state.offset}&channels=all`;
     $("error").hidden = true;
   } catch (e) {
@@ -189,6 +215,7 @@ async function load() {
     $("error").hidden = false;
   } finally {
     state.busy = false;
+    if (state.pending) { state.pending = false; load(); }
   }
 }
 
@@ -210,14 +237,22 @@ function setRange(r) {
   setUnitLabel(); save(); load(); schedule();
 }
 
-function selectChannel(key) {
-  state.channel = state.channel === key && key !== "total" ? "total" : key;
+// Tap a circuit to add it to / remove it from the chart. Total, or removing the last circuit, resets to Total.
+function toggleChannel(key) {
+  if (key === "total") state.selected = ["total"];
+  else if (state.stacked) state.selected = [key];
+  else {
+    const cur = state.selected.filter(k => k !== "total");
+    const i = cur.indexOf(key);
+    if (i >= 0) cur.splice(i, 1); else cur.push(key);
+    state.selected = cur.length ? cur : ["total"];
+  }
   state.stacked = false; $("stacked").checked = false;
   save(); load();
 }
 
 function save() {
-  localStorage.setItem("emporia-ui", JSON.stringify({ range: state.range, unit: state.unit, channel: state.channel, lastUnit }));
+  localStorage.setItem("emporia-ui", JSON.stringify({ range: state.range, unit: state.unit, selected: state.selected, combine: state.combine, lastUnit }));
 }
 
 function openUnits() {
@@ -232,11 +267,17 @@ async function init() {
   Object.assign(lastUnit, saved.lastUnit || {});
   if (saved.range) state.range = saved.range;
   if (saved.unit) state.unit = saved.unit;
-  if (saved.channel) state.channel = saved.channel;
+  if (Array.isArray(saved.selected) && saved.selected.length) state.selected = saved.selected;
+  else if (saved.channel && saved.channel !== "total") state.selected = [saved.channel];   // older versions saved one circuit
+  if (typeof saved.combine === "boolean") state.combine = saved.combine;
+  $("combine").checked = state.combine;
   const theme = localStorage.getItem("emporia-theme");
   if (theme) document.documentElement.dataset.theme = theme;
 
   state.meta = await getJSON("/api/meta");
+  const known = new Set(state.meta.channels.filter(c => !c.mains).map(c => `${c.gid}:${c.num}`));
+  state.selected = state.selected.filter(k => known.has(k));
+  if (!state.selected.length) state.selected = ["total"];
   $("device").textContent = state.meta.devices.map(d => d.name).filter(n => n && n !== "Energy Monitor").join(", ");
   if (!RANGE_UNITS[state.range === "live" ? "live" : "other"].includes(state.unit))
     state.unit = state.range === "live" ? "kw" : "kwh";
@@ -254,7 +295,8 @@ async function init() {
     if (v) { state.unit = v.value; setUnitLabel(); save(); load(); }
   });
   $("stacked").onchange = e => { state.stacked = e.target.checked; load(); };
-  $("channelChip").onclick = () => selectChannel("total");
+  $("combine").onchange = e => { state.combine = e.target.checked; save(); load(); };
+  $("channelChip").onclick = () => toggleChannel("total");
   $("themeBtn").onclick = () => {
     const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = t; localStorage.setItem("emporia-theme", t); load();

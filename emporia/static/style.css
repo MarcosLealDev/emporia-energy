@@ -37,7 +37,8 @@ main { max-width: 1100px; margin: 0 auto; padding: 8px 16px 16px;
 .period { display: flex; align-items: center; justify-content: space-between; }
 .period-text { text-align: center; }
 #periodLabel { font-weight: 600; }
-.chart-head { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0; }
+#channelChip { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spacer { flex: 1; }
 .toggle { display: inline-flex; gap: 6px; align-items: center; font-size: .85rem; color: var(--muted); }
 .chart-wrap { position: relative; height: 280px; }
