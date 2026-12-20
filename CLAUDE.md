@@ -17,6 +17,7 @@ Collector (`emporia/collector.py`) pulls Emporia Vue data via PyEmVue into Postg
 - The Vue 3 shows up twice in `get_devices()` with the same gid (VUE003 for mains, a second entry for circuits). Merge them by gid.
 
 ## Constraints
-- The PostgreSQL role has `CONNECTION LIMIT 20` (raised from 5 on 2026-12-05), shared with other apps and TimescaleDB background workers. Keep pools small: `COLLECTOR_DB_CONNECTIONS=2`, `WEB_DB_CONNECTIONS=1`.
+- The PostgreSQL role has `CONNECTION LIMIT 20` (raised from 5 on 2026-12-05), shared with other apps and TimescaleDB background workers. Keep pools small: `COLLECTOR_DB_CONNECTIONS=2`, `WEB_DB_CONNECTIONS=3` (compose default).
+- Emporia returns HTTP 429 for every call for several hours a day (seen from 2026-12-16, about 18:55 UTC until 00:00 UTC, probably a daily quota near 50k calls). `Collector.api()` pauses all calls on a 429; `fill()` must never advance the watermark past a failed chunk. The log has an hourly `API calls` line.
 - Never commit `.env` or `data/keys.json`.
 - The usage tables store kWh per bucket. Conversion to kW: ×3600 for 1 s, ×60 for 1 min, ×1 for 1 h.

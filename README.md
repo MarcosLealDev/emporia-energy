@@ -120,6 +120,7 @@ Contributions and issue reports are welcome, especially from owners of other Emp
 ## Caveats
 
 - PyEmVue is unofficial. Emporia can change or throttle its API at any time. Live polling backs off automatically, up to 2 minutes, after errors.
+- **HTTP 429 (too many requests).** If Emporia answers 429, the collector pauses every API call (60 s, doubling up to 5 min), logs it once, and retries the missed history from the same point once calls are accepted again, so nothing is skipped. Per-second and per-minute data can be re-fetched for about 7 days; live volts/amps cannot. Once an hour the log shows how many API calls were made (`API calls 14:00 UTC: ...`). On the author's install Emporia started blocking all calls for several hours a day (about 19:00 to midnight UTC) after roughly 50,000 calls; if you see this, raise `ELECTRIC_POLL_SECONDS` or `LIVE_POLL_SECONDS`.
 - The legacy `getDeviceListUsages` endpoint returns empty data for "now". This project uses the v1 endpoint for live data and `getChartUsage` for history.
 
 ## License

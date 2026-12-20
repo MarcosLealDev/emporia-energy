@@ -39,6 +39,18 @@ LIVE_SHIFT = dt.timedelta(seconds=2)
 SKIP_CHANNELS = {"Balance", "MainsFromGrid", "MainsToGrid"}
 
 
+COOLDOWN_FIRST = 60.0   # first pause after an HTTP 429, doubled on each further 429
+COOLDOWN_MAX = 300.0
+
+
+class RateLimited(Exception):
+    """Emporia answered 429 recently; calls are paused for `wait` more seconds (nothing was sent)."""
+
+    def __init__(self, wait: float):
+        super().__init__(f"Emporia rate limit (HTTP 429); API calls paused for another {wait:.0f}s")
+        self.wait = wait
+
+
 def utcnow() -> dt.datetime:
     return dt.datetime.now(UTC)
 
@@ -62,6 +74,15 @@ class Collector:
         self.vue = PyEmVue()
         self.api_lock = threading.Lock()
         self.stop = threading.Event()
+        # rate-limit cool-down and call counters (all guarded by api_lock)
+        self.blocked_until = 0.0
+        self.cooldown = 0.0
+        self.blocked_since: Optional[float] = None
+        self.skipped = 0
+        self.calls_hour = 0
+        self.calls_day = 0
+        self.limited_hour = 0
+        self.stats_hour = utcnow().replace(minute=0, second=0, microsecond=0)
         self.channels: List[VueDeviceChannel] = []
         self.gids: List[int] = []
         self.tz = ZoneInfo(cfg.timezone) if cfg.timezone else UTC
@@ -88,11 +109,27 @@ class Collector:
         log.info("logged in to Emporia")
 
     def api(self, fn: Callable, *args, **kwargs):
-        """Serialize API calls and re-login once on 401."""
+        """Serialize API calls, re-login once on 401, and pause every call after an HTTP 429.
+
+        While paused, nothing is sent to Emporia and RateLimited is raised instead, so one 429
+        cannot turn into hundreds of wasted calls (one per channel, one per live poll)."""
         for attempt in (1, 2):
             try:
                 with self.api_lock:
-                    return fn(*args, **kwargs)
+                    wait = self.blocked_until - time.monotonic()
+                    if wait > 0:
+                        self.skipped += 1
+                        raise RateLimited(wait)
+                    self.calls_hour += 1
+                    self.calls_day += 1
+                    try:
+                        result = fn(*args, **kwargs)
+                    except requests.HTTPError as e:
+                        if e.response is not None and e.response.status_code == 429:
+                            self._start_cooldown(e.response)
+                        raise
+                    self._end_cooldown()
+                    return result
             except requests.HTTPError as e:
                 status = e.response.status_code if e.response is not None else None
                 if status == 401 and attempt == 1:
@@ -100,6 +137,44 @@ class Collector:
                     self.login()
                     continue
                 raise
+
+    def _start_cooldown(self, resp: requests.Response) -> None:
+        """Called with api_lock held after a 429."""
+        self.limited_hour += 1
+        try:
+            hinted = float(resp.headers.get("Retry-After", ""))
+        except ValueError:
+            hinted = 0.0
+        self.cooldown = min(max(hinted, self.cooldown * 2, COOLDOWN_FIRST), COOLDOWN_MAX)
+        self.blocked_until = time.monotonic() + self.cooldown
+        if self.blocked_since is None:
+            self.blocked_since = time.monotonic()
+            self.skipped = 0
+            log.warning("Emporia returned HTTP 429 (too many requests) after %d API calls today (UTC); "
+                        "pausing all API calls and retrying in %.0fs", self.calls_day, self.cooldown)
+
+    def _end_cooldown(self) -> None:
+        """Called with api_lock held after a successful call."""
+        if self.blocked_since is not None:
+            log.info("Emporia accepted requests again after %.0f min (%d calls held back)",
+                     (time.monotonic() - self.blocked_since) / 60, self.skipped)
+        self.blocked_since = None
+        self.cooldown = 0.0
+
+    def log_call_stats(self) -> None:
+        """Once per UTC hour: how many API calls were made, and how many got a 429."""
+        now = utcnow()
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        with self.api_lock:
+            if hour == self.stats_hour:
+                return
+            if hour.date() != self.stats_hour.date():
+                self.calls_day = 0
+            log.info("API calls %s UTC: %d (429 responses: %d); %d so far on %s UTC",
+                     self.stats_hour.strftime("%H:00"), self.calls_hour, self.limited_hour,
+                     self.calls_day, hour.date())
+            self.calls_hour = self.limited_hour = 0
+            self.stats_hour = hour
 
     # ------------------------------------------------------------ discovery
     def discover(self) -> None:
@@ -193,6 +268,14 @@ class Collector:
                     self.poll_electric()
                     next_electric = t0 + self.cfg.electric_poll_seconds
                 interval = self.cfg.live_poll_seconds
+            except RateLimited as e:  # already logged when the 429 arrived
+                interval = max(e.wait, self.cfg.live_poll_seconds)
+            except requests.HTTPError as e:
+                if e.response is not None and e.response.status_code == 429:
+                    interval = max(self.cooldown, self.cfg.live_poll_seconds)  # api() logged it
+                else:
+                    interval = min(max(interval * 2, 5), 120)
+                    log.warning("live poll failed (%s: %s); retrying in %.0fs", type(e).__name__, e, interval)
             except Exception as e:  # noqa: BLE001 - keep polling whatever happens
                 interval = min(max(interval * 2, 5), 120)
                 log.warning("live poll failed (%s: %s); retrying in %.0fs", type(e).__name__, e, interval)
@@ -239,6 +322,11 @@ class Collector:
                 try:
                     values, first = self.api(self.vue.get_chart_usage, ch, start, end, tier.name, "KilowattHours")
                 except requests.HTTPError as e:
+                    code = e.response.status_code if e.response is not None else None
+                    if code == 429 or (code or 0) >= 500:
+                        # Emporia is limiting us or broken: stop here and leave the watermark alone,
+                        # so this chunk is fetched again on the next pass instead of being skipped.
+                        raise
                     log.warning("[%s] %s/%s %s..%s: %s", tier.name, ch.device_gid, ch.channel_num,
                                 start, end, e)
                     values, first = [], start
@@ -264,15 +352,24 @@ class Collector:
                     try:
                         self.fill(tier)
                         due[tier.name] = time.monotonic() + tier.every
+                    except RateLimited as e:
+                        due[tier.name] = time.monotonic() + max(e.wait, 30)
+                    except requests.HTTPError as e:
+                        log.warning("[%s] fill stopped: %s; will retry from the same point", tier.name, e)
+                        due[tier.name] = time.monotonic() + 120
                     except Exception as e:  # noqa: BLE001
                         log.exception("[%s] fill failed: %s", tier.name, e)
                         due[tier.name] = time.monotonic() + 120
+            self.log_call_stats()
             if time.monotonic() - last_discovery > 3600:
                 try:
                     self.discover()
+                    last_discovery = time.monotonic()
+                except RateLimited:
+                    pass  # try again on the next loop
                 except Exception as e:  # noqa: BLE001
                     log.warning("re-discovery failed: %s", e)
-                last_discovery = time.monotonic()
+                    last_discovery = time.monotonic()
             self.stop.wait(10)
 
     # ------------------------------------------------------------------ run
