@@ -14,7 +14,7 @@ Emporia has no official or local API. This project uses the community library
 
 - **Everything Emporia has:** on first start it back-fills hourly and daily history since your install,
   plus the last ~7 days of 1-minute and 1-second data. Then it keeps everything up to date, catching up after any downtime.
-- **Live data every 2 seconds** for all circuits in a single API call, with volts and amps per circuit and per phase (L1/L2).
+- **Live data every 3 seconds** for all circuits in a single API call, with volts and amps per circuit and per phase (L1/L2).
 - **Your data, your database:** plain SQL tables in TimescaleDB, with compression, retention and a continuous aggregate.
   Query it from Grafana, Home Assistant, notebooks, or anything else.
 - **Dashboard** in the style of the Emporia app:
@@ -72,14 +72,14 @@ Measured against the Emporia API (Dec 2026):
 
 | Scale | Emporia keeps | Max per request | How it's collected | Table |
 |---|---|---|---|---|
-| live (1 s) | – | – | v1 "now" reading, all circuits in one call, every `LIVE_POLL_SECONDS` (2 s) | `usage_1s` |
+| live (1 s) | – | – | v1 "now" reading, all circuits in one call, every `LIVE_POLL_SECONDS` (3 s) | `usage_1s` |
 | 1 second | ~7 days | 1 hour | per-circuit back-fill every 15 min (replaces live samples with exact values) | `usage_1s` |
 | 1 minute | ~7 days | 12 hours | per-circuit, every 30 min | `usage_1min` |
 | 1 hour | since install | 30 days | per-circuit, hourly | `usage_1h` |
 | 1 day | since install | 365 days | per-circuit, hourly | `usage_1d` |
-| volts / amps | – | – | every `ELECTRIC_POLL_SECONDS` (10 s), per circuit and per phase | `electric_live` |
+| volts / amps | – | – | every `ELECTRIC_POLL_SECONDS` (20 s), per circuit and per phase | `electric_live` |
 
-The live reading lags real time by about 2 s, and Emporia updates it every 1–3 s, so polling faster gains nothing.
+The live reading lags real time by about 2 s, and Emporia updates it every 1–3 s. The defaults (3 s live, 20 s volts/amps) use about 40,000 API calls a day, which stays under Emporia's limit of about 50,000 a day (see Caveats); polling faster than that will hit it.
 
 **Database.** Everything is in the `emporia` schema: `devices`, `channels`, `state`, and the hypertables above. Usage is stored as kWh per bucket: multiply by 3600 (1 s) or 60 (1 min) for kW. TimescaleDB features used:
 - hypertables
@@ -120,7 +120,7 @@ Contributions and issue reports are welcome, especially from owners of other Emp
 ## Caveats
 
 - PyEmVue is unofficial. Emporia can change or throttle its API at any time. Live polling backs off automatically, up to 2 minutes, after errors.
-- **HTTP 429 (too many requests).** If Emporia answers 429, the collector pauses every API call (60 s, doubling up to 5 min), logs it once, and retries the missed history from the same point once calls are accepted again, so nothing is skipped. Per-second and per-minute data can be re-fetched for about 7 days; live volts/amps cannot. Once an hour the log shows how many API calls were made (`API calls 14:00 UTC: ...`). On the author's install Emporia started blocking all calls for several hours a day (about 19:00 to midnight UTC) after roughly 50,000 calls; if you see this, raise `ELECTRIC_POLL_SECONDS` or `LIVE_POLL_SECONDS`.
+- **HTTP 429 (too many requests).** If Emporia answers 429, the collector pauses every API call (60 s, doubling up to 5 min), logs it once, and retries the missed history from the same point once calls are accepted again, so nothing is skipped. Per-second and per-minute data can be re-fetched for about 7 days; live volts/amps cannot. Once an hour the log shows how many API calls were made (`API calls 14:00 UTC: ...`). On the author's install Emporia started blocking all calls for several hours a day (about 19:00 to midnight UTC) after roughly 50,000 calls (2 s live + 10 s volts/amps is about 64,000 a day). The defaults now stay under that; if you lower `LIVE_POLL_SECONDS` or `ELECTRIC_POLL_SECONDS`, watch the hourly `API calls` log line.
 - The legacy `getDeviceListUsages` endpoint returns empty data for "now". This project uses the v1 endpoint for live data and `getChartUsage` for history.
 
 ## License
